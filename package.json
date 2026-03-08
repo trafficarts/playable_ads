@@ -1,0 +1,23 @@
+{
+  "name": "moloco-pixi-playable",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "encode:assets": "node scripts/encode-assets.mjs",
+    "build": "npm run encode:assets && vite build && vite build --config vite.data.config.ts && node scripts/build-readable-data.mjs && node scripts/inline.mjs && node scripts/validate.mjs",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:build": "npm run build"
+  },
+  "dependencies": {
+    "pixi.js": "8.4.0"
+  },
+  "devDependencies": {
+    "terser": "5.31.6",
+    "typescript": "5.5.4",
+    "vite": "5.4.0",
+    "vitest": "2.0.5"
+  }
+}
