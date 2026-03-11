@@ -1,115 +1,69 @@
-import { describe, it, expect } from 'vitest';
-import { computeLayout } from '../src/layout';
+import { describe, expect, it } from 'vitest';
 import { CONFIG } from '../src/config';
+import { computeLayout } from '../src/layout';
 
 describe('computeLayout', () => {
   const sizes = {
-    logo: { w: 512, h: 256 },
-    character: { w: 512, h: 768 },
-    buttonBg: { w: 600, h: 200 }
+    character: { w: 300, h: 300 },
+    hand: { w: 397, h: 396 }
   };
 
-  it('keeps elements on-screen in portrait', () => {
-    const w = 1080;
-    const h = 1920;
-    const r = computeLayout(w, h, CONFIG, sizes);
-    const sceneAspect = CONFIG.layout.sceneAspectW / CONFIG.layout.sceneAspectH;
-    const logoHeight = sizes.logo.h * r.logo.scale;
-    const logoWidth = sizes.logo.w * r.logo.scale;
-    const characterHeight = sizes.character.h * r.character.scale;
-    const characterWidth = sizes.character.w * r.character.scale;
+  it('matches the portrait reference proportions', () => {
+    const result = computeLayout(1080, 1920, CONFIG, sizes);
 
-    expect(r.scene.width / r.scene.height).toBeCloseTo(sceneAspect, 4);
-    expect(r.scene.width).toBeCloseTo(w);
-    expect(r.scene.height).toBeCloseTo(h);
-    expect(r.logo.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(r.character.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(r.cta.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(logoWidth).toBeLessThanOrEqual(r.scene.width);
-    expect(logoHeight).toBeLessThanOrEqual(r.scene.height * CONFIG.layout.topBandFrac);
-    expect(r.logo.y).toBeCloseTo(r.scene.y + (r.scene.height * CONFIG.layout.topBandFrac) / 2);
-    expect(characterHeight).toBeCloseTo(r.scene.height * CONFIG.layout.characterFitHeightFrac, 3);
-    expect(characterWidth).toBeLessThanOrEqual(r.scene.width * CONFIG.layout.characterFitWidthFrac + 0.001);
-    expect(r.character.y).toBeCloseTo(r.scene.y + r.scene.height * 0.6);
-    expect(r.cta.width).toBeCloseTo(r.scene.width * CONFIG.layout.ctaW);
-    expect(r.cta.y + r.cta.height / 2).toBeCloseTo(r.scene.y + r.scene.height - CONFIG.layout.margin);
+    expect(result.scene.width).toBeCloseTo(1080);
+    expect(result.scene.height).toBeCloseTo(1920);
+    expect(result.hud.height).toBeCloseTo(result.scene.height * CONFIG.layout.hudHeightFrac);
+    expect(result.footer.height).toBeCloseTo(result.scene.height * CONFIG.layout.footerHeightFrac);
+    expect(result.grass.width).toBeCloseTo(result.scene.width * CONFIG.layout.grassWidthFrac);
+    expect(result.sidewalk.width).toBeCloseTo(result.scene.width * CONFIG.layout.sidewalkWidthFrac);
+    expect(result.road.x).toBeCloseTo(result.sidewalk.x + result.sidewalk.width);
+    expect(result.road.width).toBeCloseTo(
+      result.scene.width - result.grass.width - result.sidewalk.width,
+      4
+    );
+    expect(result.character.x).toBeLessThan(result.road.x);
+    expect(result.character.y).toBeGreaterThan(result.playfield.y);
+    expect(result.goButton.x).toBeGreaterThan(result.cancelButton.x);
+    expect(result.hand.x).toBeGreaterThan(result.goButton.x + result.goButton.width * 0.5);
+    expect(result.hand.y).toBeGreaterThan(result.goButton.y + result.goButton.height * 0.5);
+    expect(result.laneCenters).toHaveLength(CONFIG.layout.laneCount);
+    expect(result.manholes).toHaveLength(CONFIG.layout.laneCount);
   });
 
-  it('keeps elements on-screen in landscape', () => {
-    const w = 1920;
-    const h = 1080;
-    const r = computeLayout(w, h, CONFIG, sizes);
+  it('keeps the scene centered and CTA visible in landscape', () => {
+    const result = computeLayout(1920, 1080, CONFIG, sizes);
     const sceneAspect = CONFIG.layout.sceneAspectW / CONFIG.layout.sceneAspectH;
-    const logoHeight = sizes.logo.h * r.logo.scale;
-    const logoWidth = sizes.logo.w * r.logo.scale;
-    const characterHeight = sizes.character.h * r.character.scale;
-    const characterWidth = sizes.character.w * r.character.scale;
 
-    expect(r.scene.width / r.scene.height).toBeCloseTo(sceneAspect, 4);
-    expect(r.scene.height).toBeCloseTo(h);
-    expect(r.scene.width).toBeCloseTo(h * sceneAspect);
-    expect(r.scene.x).toBeCloseTo((w - r.scene.width) / 2);
-    expect(r.logo.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(r.character.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(r.cta.x).toBeCloseTo(r.scene.x + r.scene.width / 2);
-    expect(logoWidth).toBeLessThanOrEqual(r.scene.width);
-    expect(logoHeight).toBeLessThanOrEqual(r.scene.height * CONFIG.layout.topBandFrac);
-    expect(r.logo.y).toBeCloseTo(r.scene.y + (r.scene.height * CONFIG.layout.topBandFrac) / 2);
-    expect(characterHeight).toBeCloseTo(r.scene.height * CONFIG.layout.characterFitHeightFrac, 3);
-    expect(characterWidth).toBeLessThanOrEqual(r.scene.width * CONFIG.layout.characterFitWidthFrac + 0.001);
-    expect(r.character.y).toBeCloseTo(r.scene.y + r.scene.height * 0.6);
-    expect(r.cta.width).toBeCloseTo(r.scene.width * CONFIG.layout.ctaW);
-    expect(r.cta.y + r.cta.height / 2).toBeCloseTo(r.scene.y + r.scene.height - CONFIG.layout.margin);
+    expect(result.scene.width / result.scene.height).toBeCloseTo(sceneAspect, 4);
+    expect(result.scene.height).toBeCloseTo(1080);
+    expect(result.scene.x).toBeCloseTo((1920 - result.scene.width) / 2);
+    expect(result.footer.y + result.footer.height).toBeCloseTo(result.scene.y + result.scene.height);
+    expect(result.cancelButton.x).toBeGreaterThanOrEqual(result.scene.x);
+    expect(result.goButton.x + result.goButton.width).toBeLessThanOrEqual(
+      result.scene.x + result.scene.width
+    );
+    for (const laneCenter of result.laneCenters) {
+      expect(laneCenter).toBeGreaterThan(result.road.x);
+      expect(laneCenter).toBeLessThan(result.road.x + result.road.width);
+    }
   });
 
-  it('handles replacement assets with contain-based fitting', () => {
-    const sizes = {
-      logo: { w: 1536, h: 1024 },
-      character: { w: 1024, h: 1536 },
-      buttonBg: { w: 1536, h: 1024 }
-    };
+  it('scales character and hand from asset dimensions', () => {
+    const resized = computeLayout(600, 1066, CONFIG, {
+      character: { w: 1024, h: 768 },
+      hand: { w: 1024, h: 1024 }
+    });
 
-    const portrait = computeLayout(600, 1066, CONFIG, sizes);
-    const landscape = computeLayout(2048, 1146, CONFIG, sizes);
+    const expectedCharacterScale = Math.min(
+      (resized.scene.width * CONFIG.layout.characterWidthFrac) / 1024,
+      (resized.playfield.height * CONFIG.layout.characterMaxHeightFrac) / 768
+    );
+    const expectedHandScale = (resized.scene.width * CONFIG.layout.handWidthFrac) / 1024;
 
-    expect(portrait.scene.width / portrait.scene.height).toBeCloseTo(
-      CONFIG.layout.sceneAspectW / CONFIG.layout.sceneAspectH,
-      4
-    );
-    expect(portrait.logo.scale).toBeCloseTo(
-      Math.min(
-        portrait.scene.width / sizes.logo.w,
-        (portrait.scene.height * CONFIG.layout.topBandFrac) / sizes.logo.h
-      ),
-      4
-    );
-    expect(portrait.character.scale).toBeCloseTo(
-      Math.min(
-        (portrait.scene.height * CONFIG.layout.characterFitHeightFrac) / sizes.character.h,
-        (portrait.scene.width * CONFIG.layout.characterFitWidthFrac) / sizes.character.w
-      ),
-      4
-    );
-    expect(portrait.cta.width).toBeCloseTo(portrait.scene.width * CONFIG.layout.ctaW);
-
-    expect(landscape.scene.width / landscape.scene.height).toBeCloseTo(
-      CONFIG.layout.sceneAspectW / CONFIG.layout.sceneAspectH,
-      4
-    );
-    expect(landscape.logo.scale).toBeCloseTo(
-      Math.min(
-        landscape.scene.width / sizes.logo.w,
-        (landscape.scene.height * CONFIG.layout.topBandFrac) / sizes.logo.h
-      ),
-      4
-    );
-    expect(landscape.character.scale).toBeCloseTo(
-      Math.min(
-        (landscape.scene.height * CONFIG.layout.characterFitHeightFrac) / sizes.character.h,
-        (landscape.scene.width * CONFIG.layout.characterFitWidthFrac) / sizes.character.w
-      ),
-      4
-    );
-    expect(landscape.cta.width).toBeCloseTo(landscape.scene.width * CONFIG.layout.ctaW);
+    expect(resized.character.scale).toBeCloseTo(expectedCharacterScale, 4);
+    expect(resized.hand.scale).toBeCloseTo(expectedHandScale, 4);
+    expect(resized.hand.width).toBeCloseTo(1024 * resized.hand.scale, 4);
+    expect(resized.hand.height).toBeCloseTo(1024 * resized.hand.scale, 4);
   });
 });

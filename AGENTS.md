@@ -10,9 +10,11 @@ This file defines working rules for coding agents in this repository.
 - Entry point: `src/main.ts`
 - Output artifact: `dist/playable.html`
 - Asset pipeline: `assets/*.webp` -> `scripts/encode-assets.mjs` -> `src/embeddedAssets.ts`
+- Font pipeline: `assets/font.ttf` -> `scripts/encode-assets.mjs` -> `src/embeddedAssets.ts` -> `FontFace` in runtime
 - Documentation:
   - Russian: `README.md`
   - English: `README.en.md`
+  - Refactoring example: `REFACTORING.md`
 
 ## Core commands
 
@@ -59,6 +61,10 @@ This file defines working rules for coding agents in this repository.
 - Keep Moloco click behavior intact in `src/main.ts`; do not change the CTA contract away from `FbPlayableAd.onCTAClick()`.
 - Prefer small, targeted changes. The layout and animation logic are compact and tightly coupled.
 - When touching `src/layout.ts`, verify both portrait and landscape behavior. Keep elements on-screen and preserve CTA visibility.
+- Keep user-facing copy in `src/config.ts` so the readable `window.__PLAYABLE_CONFIG__` block remains patchable after build.
+- Keep font size tuning in `src/config.ts` as well. Runtime code may fit text to bounds, but base/min/max sizing values should stay editable in config.
+- If a texture is supposed to repeat, tile it by logical scene blocks instead of stretching a single oversized sprite.
+- On narrow or wide screens, prefer a second fit-to-bounds pass for text instead of only changing font-size constants.
 - When touching build scripts, maintain compatibility with Vite output and the final `dist/playable.html` contract.
 - When touching docs, keep both `README.md` and `README.en.md` in sync at a high level.
 
@@ -97,3 +103,4 @@ If dependencies are not installed or commands cannot be executed, report that ex
 - The build scripts rely on regex-based HTML rewriting, which is brittle if Vite output structure changes.
 - Large embedded assets can silently push the artifact toward Moloco size limits.
 - Pixi import changes can accidentally create mismatched class instances between modules, especially around `Texture` and `Sprite.from`.
+- Text can still break visually on extreme aspect ratios if layout changes skip the relayout-time fit pass in `src/main.ts`.

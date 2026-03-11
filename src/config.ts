@@ -1,106 +1,246 @@
 import { EMBEDDED_ASSETS } from './embeddedAssets';
 
-export const SPRITE_ASSET_KEYS = {
-  logo: 'logo',
+export const ASSET_KEYS = {
+  laneStart: 'laneStart',
   character: 'character',
-  buttonBg: 'button'
+  lane: 'lane',
+  car1: 'car1',
+  car2: 'car2',
+  manholeCover: 'manholeCover',
+  hand: 'hand',
+  font: 'font'
 } as const;
 
-export const CONFIG_BASE = {
-  // --- Text ---
-  ctaText: 'INSTALL NOW',
+type AssetKey = (typeof ASSET_KEYS)[keyof typeof ASSET_KEYS];
 
-  // --- Background ---
-  sky: {
-    topColor: 0x8ed0ff,
-    midColor: 0xcfe8ff,
-    bottomColor: 0xf6fbff,
-    sunColor: 'rgba(255,255,255,0.30)'
-  },
+export type EmbeddedAssets = Record<AssetKey, string>;
 
-  clouds: {
-    tint: 0xffffff,
-    layer1: { speed: 5.5, alpha: 0.46, scale: 0.66, yWaveAmp: 8, yWaveSpeed: 0.34 },
-    layer2: { speed: 8.4, alpha: 0.32, scale: 0.5, yWaveAmp: 10, yWaveSpeed: 0.42 }
-  },
+export interface LayoutConfig {
+  margin: number;
+  sceneAspectW: number;
+  sceneAspectH: number;
+  hudHeightFrac: number;
+  footerHeightFrac: number;
+  grassWidthFrac: number;
+  sidewalkWidthFrac: number;
+  onlinePanelWidthFrac: number;
+  scorePillWidthFrac: number;
+  scorePillHeightFrac: number;
+  characterCenterXFrac: number;
+  characterCenterYFrac: number;
+  characterWidthFrac: number;
+  characterMaxHeightFrac: number;
+  ctaButtonHeightFrac: number;
+  ctaButtonWidthFrac: number;
+  ctaGapFrac: number;
+  handWidthFrac: number;
+  laneCount: number;
+  manholeYFracs: number[];
+}
 
-  ctaGlow: {
-    outerGradient: [
-      { stop: 0, color: 'rgba(150, 224, 255, 0.30)' },
-      { stop: 0.38, color: 'rgba(99, 177, 255, 0.26)' },
-      { stop: 0.74, color: 'rgba(74, 132, 255, 0.14)' },
-      { stop: 1, color: 'rgba(74, 132, 255, 0)' }
-    ],
-    outerStroke: {
-      color: 'rgba(116, 210, 255, 0.68)',
-      shadowColor: 'rgba(70, 165, 255, 0.98)',
-      shadowBlur: 64,
-      lineWidth: 28
-    },
-    innerStroke: {
-      color: 'rgba(255, 242, 181, 0.92)',
-      shadowColor: 'rgba(255, 232, 138, 0.98)',
-      shadowBlur: 38,
-      lineWidth: 18
-    },
-    edgeShine: [
-      { stop: 0, color: 'rgba(255,255,255,0.24)' },
-      { stop: 0.4, color: 'rgba(160,220,255,0.10)' },
-      { stop: 1, color: 'rgba(160,220,255,0)' }
-    ],
-    flareInnerColor: 'rgba(255,255,230,0.95)',
-    flareOuterColor: 'rgba(255,220,120,0.72)',
-    flareRadius: 28,
-    cornerInset: 18,
-    width: 960,
-    height: 420,
-    radius: 54
-  },
+export interface MotionConfig {
+  characterBob: {
+    ampPx: number;
+    driftPx: number;
+    speed: number;
+    tiltRad: number;
+  };
+  handPulse: {
+    ampPx: number;
+    scaleAmp: number;
+    speed: number;
+  };
+  goPulse: {
+    scaleAmp: number;
+    speed: number;
+  };
+  carSway: {
+    ampPx: number;
+    speed: number;
+  };
+}
 
-  // --- Layout ---
+export interface TrafficConfig {
+  spawnDelayMin: number;
+  spawnDelayMax: number;
+  speedMin: number;
+  speedMax: number;
+  maxCars: number;
+  initialLaneIndex: number;
+  initialCarYFrac: number;
+}
+
+export interface HudConfig {
+  baseOnlinePlayers: number;
+  rowsVisible: number;
+}
+
+export interface TextConfig {
+  fontFamily: string;
+  fallbackFontFamily: string;
+  primary: number;
+  accent: number;
+  dark: number;
+  outline: number;
+}
+
+export interface FontScaleRule {
+  base: number;
+  min: number;
+  max: number;
+}
+
+export interface FontScaleConfig {
+  hudLabel: FontScaleRule;
+  hudCount: FontScaleRule;
+  hudScore: FontScaleRule;
+  scorePill: FontScaleRule;
+  cancelButton: FontScaleRule;
+  goButton: FontScaleRule;
+}
+
+export interface TextFitConfig {
+  scorePillWidthFrac: number;
+  scorePillHeightFrac: number;
+  cancelButtonWidthFrac: number;
+  cancelButtonHeightFrac: number;
+  goButtonWidthFrac: number;
+  goButtonHeightFrac: number;
+}
+
+export interface CopyConfig {
+  onlinePlayersLabel: string;
+  cancelNowLabel: string;
+  goLabel: string;
+  scoreValue: string;
+}
+
+export interface AssetConfig {
+  laneStart: string;
+  character: string;
+  lane: string;
+  car1: string;
+  car2: string;
+  manholeCover: string;
+  hand: string;
+  font: string;
+}
+
+export interface Config {
+  layout: LayoutConfig;
+  motion: MotionConfig;
+  traffic: TrafficConfig;
+  hud: HudConfig;
+  text: TextConfig;
+  fontScale: FontScaleConfig;
+  textFit: TextFitConfig;
+  copy: CopyConfig;
+  assets: AssetConfig;
+}
+
+export const CONFIG_BASE: Omit<Config, 'assets'> = {
   layout: {
     margin: 30,
     sceneAspectW: 1080,
     sceneAspectH: 1920,
-    topBandFrac: 0.25,
-    ctaW: 0.8,
-    logoFitWidthFrac: 1,
-    logoFitHeightFrac: 1,
-    characterFitHeightFrac: 0.7,
-    characterFitWidthFrac: 0.9
+    hudHeightFrac: 0.1,
+    footerHeightFrac: 0.2,
+    grassWidthFrac: 0.208,
+    sidewalkWidthFrac: 0.218,
+    onlinePanelWidthFrac: 0.475,
+    scorePillWidthFrac: 0.37,
+    scorePillHeightFrac: 0.54,
+    characterCenterXFrac: 0.3,
+    characterCenterYFrac: 0.59,
+    characterWidthFrac: 0.208,
+    characterMaxHeightFrac: 0.234,
+    ctaButtonHeightFrac: 0.45,
+    ctaButtonWidthFrac: 0.355,
+    ctaGapFrac: 0.03,
+    handWidthFrac: 0.14,
+    laneCount: 3,
+    manholeYFracs: [0.63, 0.63, 0.63]
   },
-
-  // --- Attention animations (seconds-based) ---
   motion: {
-    logoBob: { ampPx: 8, speed: 0.9, scaleAmp: 0.02, scaleSpeed: 0.8 },
-    characterBob: { ampPx: 10, speed: 1.1, rotAmpRad: 0.02, rotSpeed: 0.7 },
-    ctaBob: { ampPx: 8, speed: 1.0, scaleAmp: 0.024, scaleSpeed: 1.35 },
-    glow: { alphaMin: 0.72, alphaMax: 1, speed: 1.9, scaleAmp: 0.1 }
+    characterBob: {
+      ampPx: 10,
+      driftPx: 6,
+      speed: 1.55,
+      tiltRad: 0.035
+    },
+    handPulse: {
+      ampPx: 12,
+      scaleAmp: 0.06,
+      speed: 2.2
+    },
+    goPulse: {
+      scaleAmp: 0,
+      speed: 1.25
+    },
+    carSway: {
+      ampPx: 5,
+      speed: 1.8
+    }
   },
-
-  // --- CTA Text style ---
+  traffic: {
+    spawnDelayMin: 0.85,
+    spawnDelayMax: 1.75,
+    speedMin: 0.38,
+    speedMax: 0.6,
+    maxCars: 4,
+    initialLaneIndex: 1,
+    initialCarYFrac: 0.3
+  },
+  hud: {
+    baseOnlinePlayers: 19106,
+    rowsVisible: 1
+  },
   text: {
-    fontFamily: 'Arial, sans-serif',
-    fontSizeBase: 52,
-    fill: 0xff00cc,
-    stroke: 0xffffff,
-    strokeThickness: 6
+    fontFamily: 'MolocoCreative',
+    fallbackFontFamily: 'Arial, sans-serif',
+    primary: 0xffffff,
+    accent: 0x7be15b,
+    dark: 0x0b0b0b,
+    outline: 0xffffff
+  },
+  fontScale: {
+    hudLabel: { base: 36, min: 16, max: 42 },
+    hudCount: { base: 38, min: 18, max: 44 },
+    hudScore: { base: 24, min: 14, max: 30 },
+    scorePill: { base: 62, min: 28, max: 68 },
+    cancelButton: { base: 58, min: 24, max: 60 },
+    goButton: { base: 40, min: 50, max: 80 }
+  },
+  textFit: {
+    scorePillWidthFrac: 0.3,
+    scorePillHeightFrac: 0.82,
+    cancelButtonWidthFrac: 0.84,
+    cancelButtonHeightFrac: 0.78,
+    goButtonWidthFrac: 0.9,
+    goButtonHeightFrac: 0.9
+  },
+  copy: {
+    onlinePlayersLabel: 'Online players',
+    cancelNowLabel: 'PAYOUT\n€ 540',
+    goLabel: 'GO',
+    scoreValue: '0'
   }
-} as const;
+};
 
-export type EmbeddedAssets = typeof EMBEDDED_ASSETS;
-
-export function buildConfig(embeddedAssets: EmbeddedAssets = EMBEDDED_ASSETS) {
+export function buildConfig(embeddedAssets: EmbeddedAssets = EMBEDDED_ASSETS): Config {
   return {
     ...CONFIG_BASE,
-    sprites: {
-      logo: embeddedAssets[SPRITE_ASSET_KEYS.logo],
-      character: embeddedAssets[SPRITE_ASSET_KEYS.character],
-      buttonBg: embeddedAssets[SPRITE_ASSET_KEYS.buttonBg]
+    assets: {
+      laneStart: embeddedAssets[ASSET_KEYS.laneStart],
+      character: embeddedAssets[ASSET_KEYS.character],
+      lane: embeddedAssets[ASSET_KEYS.lane],
+      car1: embeddedAssets[ASSET_KEYS.car1],
+      car2: embeddedAssets[ASSET_KEYS.car2],
+      manholeCover: embeddedAssets[ASSET_KEYS.manholeCover],
+      hand: embeddedAssets[ASSET_KEYS.hand],
+      font: embeddedAssets[ASSET_KEYS.font]
     }
-  } as const;
+  };
 }
 
-export const CONFIG = buildConfig();
-
-export type Config = ReturnType<typeof buildConfig>;
+export const CONFIG: Config = buildConfig();

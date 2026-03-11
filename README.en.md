@@ -1,6 +1,6 @@
 # Moloco Playable Template (English)
 
-[Русская версия](./README.md)
+[Русская версия](./README.md) | Read more on the [Traffic Arts channel](https://t.me/trafficarts)
 
 This repository is a template for single-file Moloco-style playable ads built with Vite, TypeScript, and PixiJS.
 
@@ -52,7 +52,7 @@ dist/playable.html
 
 ## Build pipeline
 `npm run build` does the full production flow:
-1. regenerate `src/embeddedAssets.ts` from `assets/*.webp`
+1. regenerate `src/embeddedAssets.ts` from `assets/*.webp` and `assets/font.ttf`
 2. build the minified Pixi app bundle with Vite
 3. build the readable data module
 4. generate a readable inline script for config and assets
@@ -64,6 +64,8 @@ Important files:
 - `src/config.ts`: source-of-truth config structure and config builder
 - `src/playableData.ts`: exports the readable config/assets source used for artifact generation
 - `src/pixi-runtime.ts`: minimal Pixi surface used by the project
+- `src/layout.ts`: scene geometry and responsive placement rules
+- `src/textures.ts`: procedural textures for UI surfaces and background patterns
 - `scripts/build-readable-data.mjs`: converts exported config/assets into readable JS for the artifact
 - `scripts/inline.mjs`: injects the readable data block and the minified app bundle
 - `scripts/validate.mjs`: enforces the artifact contract
@@ -93,6 +95,13 @@ Safe areas for template adaptation:
 - scene assembly in `src/main.ts`
 - source art in `assets/`
 
+Practices for the current template version:
+- keep user-facing copy in `src/config.ts` rather than hardcoding it in `src/main.ts`
+- keep base/min/max font sizing in `src/config.ts`
+- allow `src/main.ts` to do a fit-to-bounds pass for narrow and wide screens after applying config-driven font sizes
+- `src/embeddedAssets.ts` now includes the custom font too, and runtime font loading happens through `FontFace`
+- if a texture is meant to repeat across the scene, tile it by logical blocks instead of stretching one oversized sprite
+
 When adding Pixi features:
 - import only what you need through `src/pixi-runtime.ts`
 - add any required Pixi init modules there
@@ -105,10 +114,11 @@ When removing Pixi features:
 - rerun `npm run build` and compare size
 
 ## Assets
-Replace source art in:
-- `assets/logo.webp`
-- `assets/character.webp`
-- `assets/button.webp`
+Replace source assets in `assets/`.
+
+Typical inputs are:
+- scene images in `.webp`
+- an optional custom font in `font.ttf`
 
 Then regenerate embedded assets:
 ```bash
@@ -129,3 +139,4 @@ Before finishing changes:
 - Prefer changing scene logic and config over changing the artifact contract.
 - If you touch build scripts, preserve the readable data block plus minified bundle split.
 - If you change Pixi imports, check dev mode and production build, because mismatched Pixi classes can break texture handling.
+- If you touch visible text, check `src/config.ts` first so the readable config in the final HTML stays useful for post-build edits.

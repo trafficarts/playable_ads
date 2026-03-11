@@ -1,22 +1,24 @@
 import {
   Application,
   Container,
+  Rectangle,
   Sprite,
   Text,
   TextStyle,
-  BlurFilter,
-  Rectangle,
   Texture
 } from './pixi-runtime';
 
 import { getRuntimeConfig } from '@runtime-config';
-import { computeLayout } from './layout';
-import { lerp, pulse01 } from './utils';
-import { createCloudTexture, createRadialGlowTexture, createSkyTexture } from './textures';
+import { computeLayout, type LayoutResult } from './layout';
+import { clamp } from './utils';
+import {
+  createBrickPatternTexture,
+  createGradientTexture,
+  createRoundedRectTexture,
+  createSidewalkTexture,
+  createSolidTexture
+} from './textures';
 
-// Moloco provides a global `FbPlayableAd` object in production.
-// We also install a local stub for development.
-// eslint-disable-next-line no-var
 declare var FbPlayableAd: {
   onCTAClick: () => void;
 };
@@ -30,14 +32,27 @@ declare global {
   }
 }
 
+type CarVariant = 'car1' | 'car2';
+
+type ActiveCar = {
+  laneIndex: number;
+  progress: number;
+  speed: number;
+  swayPhase: number;
+  variant: CarVariant;
+  sprite: Sprite;
+};
+
+type LeaderboardEntry = {
+  name: string;
+  score: string;
+};
+
 function disableForcedWebGLLoseContext(): void {
   if (window.__PLAYABLE_WEBGL_LOSE_CONTEXT_PATCHED__) {
     return;
   }
 
-  // Pixi probes WebGL support by intentionally losing temporary contexts.
-  // That is harmless but noisy in dev tools, so the template disables the
-  // extension globally before Pixi initialization.
   const patchPrototype = (prototype: WebGLRenderingContext | WebGL2RenderingContext | null | undefined) => {
     if (!prototype) {
       return;
@@ -63,8 +78,6 @@ function installDevFavicon(): void {
     return;
   }
 
-  // Dev server requests /favicon.ico by default. Injecting a data URL keeps
-  // local console output clean without affecting the final artifact.
   const existing = document.querySelector('link[rel="icon"]');
   if (existing) {
     return;
@@ -81,7 +94,6 @@ function ensureMolocoStub(): void {
     window.FbPlayableAd = {
       onCTAClick: () => {
         if (import.meta.env.DEV) {
-          // Local dev stub. In Moloco, this will open the store.
           // eslint-disable-next-line no-console
           console.log('[Playable] FbPlayableAd.onCTAClick() called');
         }
@@ -90,13 +102,22 @@ function ensureMolocoStub(): void {
   }
 }
 
+async function loadEmbeddedFont(fontFamily: string, source: string): Promise<void> {
+  if (!('FontFace' in window)) {
+    return;
+  }
+
+  const fontFace = new FontFace(fontFamily, `url("${source}")`);
+  await fontFace.load();
+  document.fonts.add(fontFace);
+  await document.fonts.load(`16px "${fontFamily}"`);
+}
+
 function loadTexture(src: string): Promise<Texture> {
   return new Promise((resolve, reject) => {
     const image = new Image();
 
     image.onload = () => {
-      // Route loaded images through a canvas so the runtime always creates
-      // textures from the same Pixi texture source path in dev and production.
       const canvas = document.createElement('canvas');
       canvas.width = image.naturalWidth || image.width;
       canvas.height = image.naturalHeight || image.height;
@@ -119,14 +140,90 @@ function loadTexture(src: string): Promise<Texture> {
   });
 }
 
+function randomChoice<T>(items: readonly T[]): T {
+  return items[Math.floor(Math.random() * items.length)];
+}
+
+function randomRange(min: number, max: number): number {
+  return min + Math.random() * (max - min);
+}
+
+function randomInt(min: number, max: number): number {
+  return Math.floor(randomRange(min, max + 1));
+}
+
+function nextSpawnDelay(min: number, max: number): number {
+  return randomRange(min, max);
+}
+
+function createLeaderboardEntry(): LeaderboardEntry {
+  const prefixes = ['Ya', 'Neo', 'Fox', 'HR'];
+  const roots = ['Traffic'];
+  const suffixes = ['Arts'];
+
+  return {
+    name: `${randomChoice(prefixes)}${randomChoice(roots)}${randomChoice(suffixes)}`,
+    score: `+€ ${randomRange(430, 920).toFixed(2)}`
+  };
+}
+
+function createTextStyle(
+  fontFamily: string,
+  fontSize: number,
+  fill: number,
+  options: {
+    align?: 'left' | 'center' | 'right';
+    fontWeight?: string | number;
+    strokeColor?: number;
+    strokeWidth?: number;
+    lineJoin?: CanvasLineJoin;
+  } = {}
+): TextStyle {
+  return new TextStyle({
+    fontFamily,
+    fontSize,
+    fill,
+    align: options.align ?? 'left',
+    fontWeight: options.fontWeight as never,
+    stroke: options.strokeWidth
+      ? {
+          color: options.strokeColor ?? 0x000000,
+          width: options.strokeWidth,
+          join: options.lineJoin ?? 'round'
+        }
+      : undefined
+  });
+}
+
+function scaledFont(base: number, sceneScale: number, min: number, max?: number): number {
+  const scaled = Math.round(base * sceneScale);
+  if (typeof max === 'number') {
+    return clamp(scaled, min, max);
+  }
+
+  return Math.max(min, scaled);
+}
+
+function fitText(text: Text, maxWidth: number, maxHeight: number): void {
+  text.scale.set(1, 1);
+  const width = Math.max(1, text.width);
+  const height = Math.max(1, text.height);
+  const scale = Math.min(1, maxWidth / width, maxHeight / height);
+  text.scale.set(scale, scale);
+}
+
 async function bootstrap() {
-  // Production reads config from readable globals embedded in playable.html.
-  // Dev uses the source config module through the runtime-config alias.
   const CONFIG = getRuntimeConfig();
 
   disableForcedWebGLLoseContext();
   installDevFavicon();
   ensureMolocoStub();
+
+  try {
+    await loadEmbeddedFont(CONFIG.text.fontFamily, CONFIG.assets.font);
+  } catch {
+    // Keep rendering with the fallback font if the embedded face cannot load.
+  }
 
   const app = new Application();
   await app.init({
@@ -136,93 +233,532 @@ async function bootstrap() {
     resolution: Math.min(window.devicePixelRatio || 1, 2),
     antialias: true,
     autoDensity: true,
-    backgroundAlpha: 0
+    backgroundAlpha: 1,
+    backgroundColor: 0x1b1b1d
   });
 
   document.body.appendChild(app.canvas);
 
-  // --- Root containers ---
-  const bg = new Container();
-  const content = new Container();
-  app.stage.addChild(bg);
-  app.stage.addChild(content);
+  const fontStack = `"${CONFIG.text.fontFamily}", ${CONFIG.text.fallbackFontFamily}`;
 
-  // --- Background sky ---
-  const skySprite = new Sprite();
-  bg.addChild(skySprite);
-  let skyTex = skySprite.texture;
-
-  // --- Clouds ---
-  const cloudWideTexture = createCloudTexture('wide');
-  const cloudCompactTexture = createCloudTexture('compact');
-  const cloudSprites = [
-    { sprite: new Sprite(cloudWideTexture), layer: CONFIG.clouds.layer1, xFrac: -0.18, yFrac: 0.15, drift: 1, bobPhase: 0.3, scaleBoost: 1.08 },
-    { sprite: new Sprite(cloudCompactTexture), layer: CONFIG.clouds.layer1, xFrac: 0.26, yFrac: 0.21, drift: 0.86, bobPhase: 1.4, scaleBoost: 0.72 },
-    { sprite: new Sprite(cloudWideTexture), layer: CONFIG.clouds.layer1, xFrac: 0.82, yFrac: 0.18, drift: 0.94, bobPhase: 2.5, scaleBoost: 0.84 },
-    { sprite: new Sprite(cloudCompactTexture), layer: CONFIG.clouds.layer2, xFrac: -0.1, yFrac: 0.31, drift: 1.12, bobPhase: 2.1, scaleBoost: 0.88 },
-    { sprite: new Sprite(cloudWideTexture), layer: CONFIG.clouds.layer2, xFrac: 0.54, yFrac: 0.3, drift: 1.06, bobPhase: 2.8, scaleBoost: 0.78 },
-    { sprite: new Sprite(cloudCompactTexture), layer: CONFIG.clouds.layer2, xFrac: 1.02, yFrac: 0.25, drift: 0.92, bobPhase: 3.6, scaleBoost: 0.68 }
-  ];
-  for (const cloud of cloudSprites) {
-    cloud.sprite.anchor.set(0.5);
-    cloud.sprite.alpha = cloud.layer.alpha;
-    cloud.sprite.tint = CONFIG.clouds.tint;
-    bg.addChild(cloud.sprite);
-  }
-
-  const [logoTexture, characterTexture, buttonTexture] = await Promise.all([
-    loadTexture(CONFIG.sprites.logo),
-    loadTexture(CONFIG.sprites.character),
-    loadTexture(CONFIG.sprites.buttonBg)
+  const [
+    laneStartTexture,
+    characterTexture,
+    laneTexture,
+    car1Texture,
+    car2Texture,
+    manholeTexture,
+    handTexture
+  ] = await Promise.all([
+    loadTexture(CONFIG.assets.laneStart),
+    loadTexture(CONFIG.assets.character),
+    loadTexture(CONFIG.assets.lane),
+    loadTexture(CONFIG.assets.car1),
+    loadTexture(CONFIG.assets.car2),
+    loadTexture(CONFIG.assets.manholeCover),
+    loadTexture(CONFIG.assets.hand)
   ]);
 
-  // --- Sprites: logo, character ---
-  const logo = new Sprite(logoTexture);
-  logo.anchor.set(0.5);
-
-  const character = new Sprite(characterTexture);
-  character.anchor.set(0.5);
-
-  // --- CTA ---
-  const cta = new Container();
-
-  const glow = Sprite.from(createRadialGlowTexture(CONFIG.ctaGlow));
-  glow.anchor.set(0.5);
-  glow.blendMode = 'add';
-  glow.filters = [new BlurFilter({ strength: 18 })];
-
-  const btnBg = new Sprite(buttonTexture);
-  btnBg.anchor.set(0.5);
-
-  const baseTextStyle = new TextStyle({
-    fontFamily: CONFIG.text.fontFamily,
-    fontSize: CONFIG.text.fontSizeBase,
-    fill: CONFIG.text.fill,
-    stroke: {
-      color: CONFIG.text.stroke,
-      width: CONFIG.text.strokeThickness,
-      join: 'round'
-    },
-    align: 'center'
+  const panelTexture = createGradientTexture(1080, 200, 'horizontal', [
+    { stop: 0, color: 'rgba(0, 0, 0, 0.98)' },
+    { stop: 0.7, color: 'rgba(28, 26, 24, 0.98)' },
+    { stop: 1, color: 'rgba(28, 26, 24, 0.98)' }
+  ]);
+  const backdropTexture = createBrickPatternTexture(540, 960);
+  const maskTexture = createSolidTexture(4, 4, '#ffffff');
+  const footerTexture = createGradientTexture(1080, 430, 'vertical', [
+    { stop: 0, color: 'rgba(55, 54, 57, 0.98)' },
+    { stop: 1, color: 'rgba(40, 40, 43, 1)' }
+  ]);
+  const scorePillTexture = createRoundedRectTexture({
+    width: 460,
+    height: 118,
+    radius: 40,
+    fill: [
+      { stop: 0, color: '#59575a' },
+      { stop: 1, color: '#545255' }
+    ],
+    highlight: { color: '#ffffff', alpha: 0.08 }
   });
-  const btnText = new Text({ text: CONFIG.ctaText, style: baseTextStyle });
-  btnText.anchor.set(0.5);
+  const cancelTexture = createRoundedRectTexture({
+    width: 350,
+    height: 190,
+    radius: 18,
+    fill: [
+      { stop: 0, color: '#dad9db' },
+      { stop: 1, color: '#c9c8ca' }
+    ],
+    highlight: { color: '#ffffff', alpha: 0.18 }
+  });
+  const goTexture = createRoundedRectTexture({
+    width: 350,
+    height: 190,
+    radius: 18,
+    fill: [
+      { stop: 0, color: '#478a55' },
+      { stop: 1, color: '#44844f' }
+    ],
+    highlight: { color: '#b3d9bd', alpha: 0.12 }
+  });
+  const sidewalkTexture = createSidewalkTexture(440, 1500);
 
-  cta.addChild(glow);
-  cta.addChild(btnBg);
-  cta.addChild(btnText);
+  const root = new Container();
+  const backdrop = new Container();
+  const world = new Container();
+  const carsLayer = new Container();
+  const ui = new Container();
+  const footer = new Container();
+  const playfieldMask = new Sprite(maskTexture);
+  root.addChild(backdrop);
+  root.addChild(world);
+  root.addChild(playfieldMask);
+  root.addChild(ui);
+  root.addChild(footer);
+  app.stage.addChild(root);
+  world.mask = playfieldMask;
 
-  // Z-order: clouds -> logo behind -> character -> CTA
-  content.addChild(logo);
-  content.addChild(character);
-  content.addChild(cta);
+  const grassTiles: Sprite[] = [];
+  const backdropTiles: Sprite[] = [];
+  const roadLanes = Array.from({ length: CONFIG.layout.laneCount }, () => new Sprite(laneTexture));
+  const sidewalk = new Sprite(sidewalkTexture);
+  const onlinePanel = new Sprite(panelTexture);
+  const footerPanel = new Sprite(footerTexture);
+  const scorePill = new Sprite(scorePillTexture);
+  const character = new Sprite(characterTexture);
+  const cancelButton = new Sprite(cancelTexture);
+  const goButton = new Sprite(goTexture);
+  const hand = new Sprite(handTexture);
+  const manholes = Array.from({ length: CONFIG.layout.laneCount }, () => new Sprite(manholeTexture));
 
-  // Whole-canvas clickable
+  sidewalk.anchor.set(0, 0);
+  playfieldMask.anchor.set(0, 0);
+  onlinePanel.anchor.set(0, 0);
+  footerPanel.anchor.set(0, 0);
+  scorePill.anchor.set(0, 0);
+  character.anchor.set(0.5);
+  cancelButton.anchor.set(0, 0);
+  goButton.anchor.set(0, 0);
+  hand.anchor.set(0.5);
+
+  for (const tile of grassTiles) {
+    tile.anchor.set(0, 0);
+  }
+
+  world.addChild(sidewalk);
+  for (const lane of roadLanes) {
+    lane.anchor.set(0, 0);
+    world.addChild(lane);
+  }
+  for (const manhole of manholes) {
+    manhole.anchor.set(0.5);
+    world.addChild(manhole);
+  }
+  world.addChild(carsLayer);
+  world.addChild(character);
+  ui.addChild(onlinePanel);
+  ui.addChild(scorePill);
+  footer.addChild(footerPanel);
+  footer.addChild(cancelButton);
+  footer.addChild(goButton);
+  footer.addChild(hand);
+
+  const onlineLabel = new Text({ text: CONFIG.copy.onlinePlayersLabel, style: createTextStyle(fontStack, 24, CONFIG.text.primary) });
+  const onlineDot = new Text({ text: '•', style: createTextStyle(fontStack, 30, CONFIG.text.accent) });
+  const onlineCount = new Text({ text: `${CONFIG.hud.baseOnlinePlayers}`, style: createTextStyle(fontStack, 24, CONFIG.text.primary) });
+  const scoreText = new Text({ text: CONFIG.copy.scoreValue, style: createTextStyle(fontStack, 28, CONFIG.text.primary) });
+  const cancelText = new Text({ text: CONFIG.copy.cancelNowLabel, style: createTextStyle(fontStack, 24, CONFIG.text.dark) });
+  const goText = new Text({ text: CONFIG.copy.goLabel, style: createTextStyle(fontStack, 24, CONFIG.text.primary) });
+
+  scoreText.anchor.set(1, 0.5);
+  cancelText.anchor.set(0.5);
+  goText.anchor.set(0.5);
+  footer.addChild(cancelText);
+  footer.addChild(goText);
+  ui.addChild(onlineLabel);
+  ui.addChild(onlineDot);
+  ui.addChild(onlineCount);
+  ui.addChild(scoreText);
+
+  const leaderboardRows = Array.from({ length: CONFIG.hud.rowsVisible }, () => {
+    const name = new Text({ text: '', style: createTextStyle(fontStack, 24, CONFIG.text.primary) });
+    const score = new Text({ text: '', style: createTextStyle(fontStack, 24, CONFIG.text.accent) });
+    score.anchor.set(1, 0);
+    ui.addChild(name);
+    ui.addChild(score);
+    return { name, score };
+  });
+
+  const activeCars: ActiveCar[] = [];
+  const carTextures: Record<CarVariant, Texture> = {
+    car1: car1Texture,
+    car2: car2Texture
+  };
+
+  let currentLayout: LayoutResult | null = null;
+  let currentOnlinePlayers: number = CONFIG.hud.baseOnlinePlayers;
+  let leaderboardEntries = Array.from({ length: CONFIG.hud.rowsVisible }, () => createLeaderboardEntry());
+  let spawnTimer = nextSpawnDelay(CONFIG.traffic.spawnDelayMin, CONFIG.traffic.spawnDelayMax);
+  let counterTimer = randomRange(0.7, 1.4);
+  let leaderboardTimer = 1.6;
+
+  function ensureBackdropTiles(count: number) {
+    while (backdropTiles.length < count) {
+      const tile = new Sprite(backdropTexture);
+      tile.anchor.set(0, 0);
+      backdrop.addChild(tile);
+      backdropTiles.push(tile);
+    }
+  }
+
+  function ensureGrassTiles(count: number) {
+    while (grassTiles.length < count) {
+      const tile = new Sprite(laneStartTexture);
+      tile.anchor.set(0, 0);
+      world.addChildAt(tile, 0);
+      grassTiles.push(tile);
+    }
+  }
+
+  function updateLeaderboardTexts() {
+    leaderboardRows.forEach((row, index) => {
+      const entry = leaderboardEntries[index];
+      row.name.visible = Boolean(entry);
+      row.score.visible = Boolean(entry);
+      if (!entry) {
+        return;
+      }
+
+      row.name.text = entry.name;
+      row.score.text = entry.score;
+    });
+  }
+
+  function spawnCar(options?: Partial<Pick<ActiveCar, 'laneIndex' | 'progress' | 'speed' | 'variant'>>) {
+    if (!currentLayout || activeCars.length >= CONFIG.traffic.maxCars) {
+      return;
+    }
+
+    const occupiedLanes = new Set(
+      activeCars
+        .filter((car) => car.progress > -0.15 && car.progress < 0.24)
+        .map((car) => car.laneIndex)
+    );
+    const availableLanes = currentLayout.laneCenters
+      .map((_, index) => index)
+      .filter((index) => !occupiedLanes.has(index));
+
+    const laneIndex =
+      options?.laneIndex ??
+      randomChoice(
+        availableLanes.length > 0
+          ? availableLanes
+          : Array.from({ length: CONFIG.layout.laneCount }, (_, index) => index)
+      );
+    const variant = options?.variant ?? (Math.random() > 0.5 ? 'car1' : 'car2');
+    const sprite = new Sprite(carTextures[variant]);
+    sprite.anchor.set(0.5);
+    carsLayer.addChild(sprite);
+
+    const car: ActiveCar = {
+      laneIndex,
+      progress: options?.progress ?? -0.22,
+      speed: options?.speed ?? randomRange(CONFIG.traffic.speedMin, CONFIG.traffic.speedMax),
+      swayPhase: randomRange(0, Math.PI * 2),
+      variant,
+      sprite
+    };
+    activeCars.push(car);
+
+    const scale =
+      (currentLayout.laneWidth * (car.variant === 'car1' ? 0.62 : 0.58)) /
+      Math.max(1, sprite.texture.width);
+    sprite.position.set(
+      currentLayout.laneCenters[car.laneIndex],
+      currentLayout.road.y + currentLayout.road.height * car.progress
+    );
+    sprite.scale.set(scale);
+  }
+
+  function removeCar(index: number) {
+    const [car] = activeCars.splice(index, 1);
+    car.sprite.destroy();
+  }
+
+  function relayout() {
+    const layout = computeLayout(app.screen.width, app.screen.height, CONFIG, {
+      character: {
+        w: Math.max(1, character.texture.width),
+        h: Math.max(1, character.texture.height)
+      },
+      hand: {
+        w: Math.max(1, hand.texture.width),
+        h: Math.max(1, hand.texture.height)
+      }
+    });
+
+    currentLayout = layout;
+
+    const hitArea =
+      app.stage.hitArea instanceof Rectangle
+        ? app.stage.hitArea
+        : new Rectangle(0, 0, app.screen.width, app.screen.height);
+    hitArea.width = app.screen.width;
+    hitArea.height = app.screen.height;
+    app.stage.hitArea = hitArea;
+
+    const grassScale = layout.grass.width / laneStartTexture.width;
+    const grassTileHeight = laneStartTexture.height * grassScale;
+    const grassTileCount = Math.ceil(layout.grass.height / grassTileHeight) + 1;
+    ensureGrassTiles(grassTileCount);
+    grassTiles.forEach((tile, index) => {
+      if (index < grassTileCount) {
+        tile.visible = true;
+        tile.position.set(layout.grass.x, layout.grass.y + grassTileHeight * index);
+        tile.scale.set(grassScale);
+      } else {
+        tile.visible = false;
+      }
+    });
+
+    sidewalk.position.set(layout.sidewalk.x, layout.sidewalk.y);
+    sidewalk.width = layout.sidewalk.width;
+    sidewalk.height = layout.sidewalk.height;
+
+    const targetBackdropTileWidth = clamp(app.screen.width * 0.26, 220, 360);
+    const backdropScale = targetBackdropTileWidth / backdropTexture.width;
+    const backdropTileWidth = backdropTexture.width * backdropScale;
+    const backdropTileHeight = backdropTexture.height * backdropScale;
+    const backdropCols = Math.ceil(app.screen.width / backdropTileWidth) + 1;
+    const backdropRows = Math.ceil(app.screen.height / backdropTileHeight) + 1;
+    const backdropTileCount = backdropCols * backdropRows;
+    ensureBackdropTiles(backdropTileCount);
+    backdropTiles.forEach((tile, index) => {
+      if (index < backdropTileCount) {
+        const col = index % backdropCols;
+        const row = Math.floor(index / backdropCols);
+        tile.visible = true;
+        tile.position.set(col * backdropTileWidth, row * backdropTileHeight);
+        tile.scale.set(backdropScale);
+      } else {
+        tile.visible = false;
+      }
+    });
+
+    playfieldMask.position.set(layout.playfield.x, layout.playfield.y);
+    playfieldMask.width = layout.playfield.width;
+    playfieldMask.height = layout.playfield.height;
+    playfieldMask.alpha = 0.001;
+
+    roadLanes.forEach((lane, index) => {
+      lane.position.set(layout.road.x + layout.laneWidth * index, layout.road.y);
+      lane.width = layout.laneWidth;
+      lane.height = layout.road.height;
+    });
+
+    manholes.forEach((manhole, index) => {
+      const position = layout.manholes[index];
+      manhole.position.set(position.x, position.y);
+      manhole.width = position.size;
+      manhole.height = position.size;
+    });
+
+    onlinePanel.position.set(layout.scene.x, layout.hud.y);
+    onlinePanel.width = layout.scene.width;
+    onlinePanel.height = layout.onlinePanel.height;
+
+    scorePill.position.set(layout.scorePill.x, layout.scorePill.y);
+    scorePill.width = layout.scorePill.width;
+    scorePill.height = layout.scorePill.height;
+
+    footerPanel.position.set(layout.footer.x, layout.footer.y);
+    footerPanel.width = layout.footer.width;
+    footerPanel.height = layout.footer.height;
+
+    cancelButton.position.set(layout.cancelButton.x, layout.cancelButton.y);
+    cancelButton.width = layout.cancelButton.width;
+    cancelButton.height = layout.cancelButton.height;
+
+    goButton.position.set(layout.goButton.x, layout.goButton.y);
+    goButton.width = layout.goButton.width;
+    goButton.height = layout.goButton.height;
+
+    hand.position.set(
+      layout.goButton.x + layout.goButton.width * 0.82,
+      layout.goButton.y + layout.goButton.height * 0.78
+    );
+    hand.scale.set(layout.hand.scale);
+
+    character.position.set(layout.character.x, layout.character.y);
+    character.scale.set(layout.character.scale);
+
+    const sceneScale = Math.min(
+      layout.scene.width / CONFIG.layout.sceneAspectW,
+      layout.scene.height / CONFIG.layout.sceneAspectH
+    );
+    const uiScale = sceneScale;
+    const panelPadX = 18 * uiScale;
+    const headerY = layout.onlinePanel.y + 12 * uiScale;
+    const labelSize = scaledFont(
+      CONFIG.fontScale.hudLabel.base,
+      sceneScale,
+      CONFIG.fontScale.hudLabel.min,
+      CONFIG.fontScale.hudLabel.max
+    );
+    const countSize = scaledFont(
+      CONFIG.fontScale.hudCount.base,
+      sceneScale,
+      CONFIG.fontScale.hudCount.min,
+      CONFIG.fontScale.hudCount.max
+    );
+    const rowSize = scaledFont(
+      CONFIG.fontScale.hudScore.base,
+      sceneScale,
+      CONFIG.fontScale.hudScore.min,
+      CONFIG.fontScale.hudScore.max
+    );
+    const scoreRowSize = scaledFont(
+      CONFIG.fontScale.hudScore.base,
+      sceneScale,
+      CONFIG.fontScale.hudScore.min,
+      CONFIG.fontScale.hudScore.max
+    );
+    const pillSize = scaledFont(
+      CONFIG.fontScale.scorePill.base,
+      sceneScale,
+      CONFIG.fontScale.scorePill.min,
+      CONFIG.fontScale.scorePill.max
+    );
+    const buttonSize = scaledFont(
+      CONFIG.fontScale.cancelButton.base,
+      sceneScale,
+      CONFIG.fontScale.cancelButton.min,
+      CONFIG.fontScale.cancelButton.max
+    );
+    const goButtonSize = scaledFont(
+      CONFIG.fontScale.goButton.base,
+      sceneScale,
+      CONFIG.fontScale.goButton.min,
+      CONFIG.fontScale.goButton.max
+    );
+
+    onlineLabel.style = createTextStyle(fontStack, labelSize, CONFIG.text.primary, {
+      fontWeight: '700'
+    });
+    onlineDot.style = createTextStyle(fontStack, Math.max(16, countSize - scaledFont(4, sceneScale, 2, 6)), CONFIG.text.accent, {
+      fontWeight: '700'
+    });
+    onlineCount.style = createTextStyle(fontStack, countSize, CONFIG.text.primary, {
+      fontWeight: '700'
+    });
+    scoreText.style = createTextStyle(fontStack, pillSize, CONFIG.text.primary, {
+      fontWeight: '700'
+    });
+    cancelText.style = createTextStyle(fontStack, buttonSize, CONFIG.text.dark, {
+      align: 'center',
+      fontWeight: '900'
+    });
+    goText.style = createTextStyle(fontStack, goButtonSize, CONFIG.text.primary, {
+      align: 'center',
+      fontWeight: '900',
+      strokeColor: 0x0a0a0a,
+      strokeWidth: Math.max(2, Math.round(4 * uiScale))
+    });
+
+    onlineLabel.position.set(layout.scene.x + panelPadX, headerY);
+    onlineDot.position.set(onlineLabel.x + onlineLabel.width + 6 * uiScale, headerY - 1 * uiScale);
+    onlineCount.position.set(onlineDot.x + onlineDot.width + 6 * uiScale, headerY + 1 * uiScale);
+
+    const maxHeaderWidth =
+      Math.max(40, layout.scorePill.x - (layout.scene.x + panelPadX) - 14 * uiScale);
+    const headerGroupWidth =
+      onlineLabel.width + 6 * uiScale + onlineDot.width + 6 * uiScale + onlineCount.width;
+    if (headerGroupWidth > maxHeaderWidth) {
+      const headerScale = maxHeaderWidth / headerGroupWidth;
+      onlineLabel.scale.set(headerScale);
+      onlineDot.scale.set(headerScale);
+      onlineCount.scale.set(headerScale);
+      onlineDot.position.set(
+        onlineLabel.x + onlineLabel.width + 6 * uiScale,
+        headerY - 1 * uiScale
+      );
+      onlineCount.position.set(
+        onlineDot.x + onlineDot.width + 6 * uiScale,
+        headerY + 1 * uiScale
+      );
+    }
+
+    leaderboardRows.forEach((row, index) => {
+      row.name.style = createTextStyle(fontStack, rowSize, CONFIG.text.primary, {
+        fontWeight: '700'
+      });
+      row.score.style = createTextStyle(fontStack, scoreRowSize, CONFIG.text.accent, {
+        fontWeight: '700'
+      });
+
+      const rowY = headerY + onlineLabel.height + 10 * uiScale + index * (row.name.height + 8 * uiScale);
+      row.name.position.set(layout.scene.x + panelPadX + 2 * uiScale, rowY);
+      row.score.position.set(layout.scene.x + layout.onlinePanel.width - 18 * uiScale, rowY);
+
+      const maxRowWidth = Math.max(30, layout.onlinePanel.width - panelPadX * 2 - 20 * uiScale);
+      const rowGroupWidth = row.name.width + 10 * uiScale + row.score.width;
+      if (rowGroupWidth > maxRowWidth) {
+        const rowScale = maxRowWidth / rowGroupWidth;
+        row.name.scale.set(rowScale);
+        row.score.scale.set(rowScale);
+        row.score.position.set(layout.scene.x + layout.onlinePanel.width - 18 * uiScale, rowY);
+      } else {
+        row.name.scale.set(1);
+        row.score.scale.set(1);
+      }
+    });
+
+    scoreText.position.set(
+      layout.scorePill.x + layout.scorePill.width - 24 * uiScale,
+      layout.scorePill.y + layout.scorePill.height * 0.5
+    );
+    fitText(
+      scoreText,
+      layout.scorePill.width * CONFIG.textFit.scorePillWidthFrac,
+      layout.scorePill.height * CONFIG.textFit.scorePillHeightFrac
+    );
+
+    cancelText.position.set(
+      layout.cancelButton.x + layout.cancelButton.width * 0.5,
+      layout.cancelButton.y + layout.cancelButton.height * 0.52
+    );
+    fitText(
+      cancelText,
+      layout.cancelButton.width * CONFIG.textFit.cancelButtonWidthFrac,
+      layout.cancelButton.height * CONFIG.textFit.cancelButtonHeightFrac
+    );
+    goText.position.set(
+      layout.goButton.x + layout.goButton.width * 0.5,
+      layout.goButton.y + layout.goButton.height * 0.5
+    );
+    fitText(
+      goText,
+      layout.goButton.width * CONFIG.textFit.goButtonWidthFrac,
+      layout.goButton.height * CONFIG.textFit.goButtonHeightFrac
+    );
+
+    const handBaseX = layout.goButton.x + layout.goButton.width * 0.88;
+    const handBaseY = layout.goButton.y + layout.goButton.height * 0.8;
+    hand.position.set(handBaseX, handBaseY);
+    hand.scale.set(layout.hand.scale * 0.82);
+
+    activeCars.forEach((car) => {
+      const laneCenter = layout.laneCenters[car.laneIndex];
+      const scale = (layout.laneWidth * (car.variant === 'car1' ? 0.62 : 0.58)) / car.sprite.texture.width;
+      const y = layout.road.y + layout.road.height * car.progress;
+      car.sprite.position.set(laneCenter, y);
+      car.sprite.scale.set(scale);
+    });
+  }
+
   app.stage.eventMode = 'static';
   app.stage.cursor = 'pointer';
   app.stage.hitArea = new Rectangle(0, 0, app.screen.width, app.screen.height);
   app.stage.on('pointerdown', () => {
-    // Moloco requirement: call without parameters.
     try {
       FbPlayableAd.onCTAClick();
     } catch {
@@ -230,201 +766,95 @@ async function bootstrap() {
     }
   });
 
-  // --- Base transforms captured from relayout() to avoid drift ---
-  const base = {
-    logo: { x: 0, y: 0, s: 1 },
-    character: { x: 0, y: 0, s: 1 },
-    cta: { x: 0, y: 0, bgS: 1 },
-    glow: { s: 1 },
-    clouds: cloudSprites.map(() => ({
-      x: 0,
-      y: 0,
-      scale: 1,
-      wrapWidth: 0,
-      width: 0,
-      alpha: 1
-    }))
-  };
-
-  // --- Resize / layout ---
-  function relayout() {
-    const w = app.screen.width;
-    const h = app.screen.height;
-
-    // Update hit area
-    (app.stage.hitArea as Rectangle).width = w;
-    (app.stage.hitArea as Rectangle).height = h;
-
-    // Rebuild sky to match resolution
-    const newSky = createSkyTexture(
-      w,
-      h,
-      CONFIG.sky.topColor,
-      CONFIG.sky.midColor,
-      CONFIG.sky.bottomColor,
-      CONFIG.sky.sunColor
-    );
-    skySprite.texture = newSky;
-    skySprite.position.set(0, 0);
-    skySprite.width = w;
-    skySprite.height = h;
-
-    // Destroy old sky texture (avoid leaking)
-    if (skyTex && skyTex !== newSky) {
-      try {
-        skyTex.destroy(true);
-      } catch {
-        // ignore
-      }
-    }
-    skyTex = newSky;
-
-    cloudSprites.forEach((cloud, index) => {
-      const sprite = cloud.sprite;
-      const scale =
-        (Math.min(w, h) * cloud.layer.scale * cloud.scaleBoost) / sprite.texture.width;
-      const width = sprite.texture.width * scale;
-      const height = sprite.texture.height * scale;
-
-      base.clouds[index].x = cloud.xFrac * w;
-      base.clouds[index].y = cloud.yFrac * h;
-      base.clouds[index].scale = scale;
-      base.clouds[index].width = width;
-      base.clouds[index].wrapWidth = w + width * 2;
-      base.clouds[index].alpha = cloud.layer.alpha;
-
-      sprite.scale.set(scale);
-      sprite.position.set(base.clouds[index].x, base.clouds[index].y);
-      sprite.alpha = cloud.layer.alpha;
-      sprite.width = width;
-      sprite.height = height;
-    });
-
-    // Layout using source sizes
-    const sizes = {
-      logo: { w: Math.max(1, logo.texture.width), h: Math.max(1, logo.texture.height) },
-      character: { w: Math.max(1, character.texture.width), h: Math.max(1, character.texture.height) },
-      buttonBg: { w: Math.max(1, btnBg.texture.width), h: Math.max(1, btnBg.texture.height) }
-    };
-
-    const layout = computeLayout(w, h, CONFIG, sizes);
-
-    base.logo.x = layout.logo.x;
-    base.logo.y = layout.logo.y;
-    base.logo.s = layout.logo.scale;
-
-    base.character.x = layout.character.x;
-    base.character.y = layout.character.y;
-    base.character.s = layout.character.scale;
-
-    base.cta.x = layout.cta.x;
-    base.cta.y = layout.cta.y;
-    base.cta.bgS = layout.cta.bgScale;
-
-    // Apply base transforms immediately
-    logo.position.set(base.logo.x, base.logo.y);
-    logo.scale.set(base.logo.s);
-
-    character.position.set(base.character.x, base.character.y);
-    character.scale.set(base.character.s);
-
-    cta.position.set(base.cta.x, base.cta.y);
-    cta.scale.set(1);
-
-    btnBg.scale.set(base.cta.bgS);
-
-    // CTA text scaling relative to button size
-    const targetFont = Math.max(
-      24,
-      Math.floor(lerp(30, 64, Math.min(1, (sizes.buttonBg.w * base.cta.bgS) / 720)))
-    );
-    btnText.style = new TextStyle({
-      fontFamily: CONFIG.text.fontFamily,
-      fontSize: targetFont,
-      fill: CONFIG.text.fill,
-      stroke: {
-        color: CONFIG.text.stroke,
-        width: CONFIG.text.strokeThickness,
-        join: 'round'
-      },
-      align: 'center'
-    });
-    btnText.scale.set(1);
-
-    const maxTextWidth = layout.cta.width * 0.74;
-    const maxTextHeight = layout.cta.height * 0.42;
-    const fittedTextScale = Math.min(
-      1,
-      maxTextWidth / Math.max(1, btnText.width),
-      maxTextHeight / Math.max(1, btnText.height)
-    );
-    btnText.scale.set(fittedTextScale);
-
-    base.glow.s = base.cta.bgS * 1.72;
-    glow.scale.set(base.glow.s);
-  }
-
+  updateLeaderboardTexts();
   relayout();
+  spawnCar({
+    laneIndex: CONFIG.traffic.initialLaneIndex,
+    progress: CONFIG.traffic.initialCarYFrac,
+    speed: 0.28,
+    variant: 'car1'
+  });
+
   window.addEventListener('resize', relayout);
 
-  // --- Animation ---
   const start = performance.now();
+  app.ticker.add((ticker: { deltaMS: number }) => {
+    if (!currentLayout) {
+      return;
+    }
 
-  app.ticker.add(() => {
+    const dt = ticker.deltaMS / 1000;
     const t = (performance.now() - start) / 1000;
+    const uiScale = currentLayout.scene.width / CONFIG.layout.sceneAspectW;
 
-    // Clouds drift slowly so the sky feels alive without obvious scrolling.
-    cloudSprites.forEach((cloud, index) => {
-      const baseCloud = base.clouds[index];
-      const driftDistance = (t * cloud.layer.speed * cloud.drift) % Math.max(1, baseCloud.wrapWidth);
-      let x = baseCloud.x + driftDistance;
-      const wrapEdge = app.screen.width + baseCloud.width / 2;
-      if (x > wrapEdge) {
-        x -= baseCloud.wrapWidth;
+    const characterY =
+      currentLayout.character.y + Math.sin(t * CONFIG.motion.characterBob.speed) * CONFIG.motion.characterBob.ampPx * uiScale;
+    const characterX =
+      currentLayout.character.x + Math.sin(t * (CONFIG.motion.characterBob.speed * 0.75)) * CONFIG.motion.characterBob.driftPx * uiScale;
+    character.position.set(characterX, characterY);
+    character.rotation = Math.sin(t * (CONFIG.motion.characterBob.speed * 0.68)) * CONFIG.motion.characterBob.tiltRad;
+    character.scale.set(currentLayout.character.scale);
+
+    goText.position.set(
+      currentLayout.goButton.x + currentLayout.goButton.width * 0.5,
+      currentLayout.goButton.y + currentLayout.goButton.height * 0.5
+    );
+
+    hand.position.set(
+      currentLayout.goButton.x + currentLayout.goButton.width * 0.88,
+      currentLayout.goButton.y +
+        currentLayout.goButton.height * 0.8 +
+        Math.sin(t * CONFIG.motion.handPulse.speed) * CONFIG.motion.handPulse.ampPx * uiScale
+    );
+    hand.scale.set(
+      currentLayout.hand.scale *
+        0.82 *
+        (1 + Math.sin(t * (CONFIG.motion.handPulse.speed * 0.9)) * CONFIG.motion.handPulse.scaleAmp)
+    );
+
+    counterTimer -= dt;
+    if (counterTimer <= 0) {
+      currentOnlinePlayers = clamp(currentOnlinePlayers + randomInt(-18, 24), CONFIG.hud.baseOnlinePlayers - 120, CONFIG.hud.baseOnlinePlayers + 180);
+      onlineCount.text = `${currentOnlinePlayers}`;
+      counterTimer = randomRange(0.7, 1.45);
+    }
+
+    leaderboardTimer -= dt;
+    if (leaderboardTimer <= 0) {
+      leaderboardEntries = [createLeaderboardEntry(), ...leaderboardEntries].slice(0, CONFIG.hud.rowsVisible);
+      updateLeaderboardTexts();
+      leaderboardTimer = randomRange(1.2, 2.2);
+    }
+
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnCar();
+      spawnTimer = nextSpawnDelay(CONFIG.traffic.spawnDelayMin, CONFIG.traffic.spawnDelayMax);
+    }
+
+    for (let index = activeCars.length - 1; index >= 0; index -= 1) {
+      const car = activeCars[index];
+      car.progress += dt * car.speed;
+      if (car.progress > 1.15) {
+        removeCar(index);
+        continue;
       }
 
-      const y =
-        baseCloud.y +
-        Math.sin(t * cloud.layer.yWaveSpeed + cloud.bobPhase) * cloud.layer.yWaveAmp;
-      const alphaPulse = 0.82 + Math.sin(t * (cloud.layer.yWaveSpeed * 1.8) + cloud.bobPhase) * 0.18;
-      const scalePulse = 1 + Math.sin(t * (cloud.layer.yWaveSpeed * 1.35) + cloud.bobPhase) * 0.035;
-      cloud.sprite.position.set(x, y);
-      cloud.sprite.scale.set(baseCloud.scale * scalePulse);
-      cloud.sprite.alpha = baseCloud.alpha * alphaPulse;
-    });
+      const x =
+        currentLayout.laneCenters[car.laneIndex] +
+        Math.sin(t * CONFIG.motion.carSway.speed + car.swayPhase) * CONFIG.motion.carSway.ampPx * uiScale;
+      const y = currentLayout.road.y + currentLayout.road.height * car.progress;
+      const scale =
+        (currentLayout.laneWidth * (car.variant === 'car1' ? 0.62 : 0.58)) /
+        Math.max(1, car.sprite.texture.width);
 
-    // Logo motion (float + scale pulse)
-    {
-      const y = base.logo.y + Math.sin(t * CONFIG.motion.logoBob.speed) * CONFIG.motion.logoBob.ampPx;
-      const s = base.logo.s * (1 + Math.sin(t * CONFIG.motion.logoBob.scaleSpeed) * CONFIG.motion.logoBob.scaleAmp);
-      logo.position.set(base.logo.x, y);
-      logo.scale.set(s);
-    }
-
-    // Character motion
-    {
-      const y = base.character.y + Math.sin(t * CONFIG.motion.characterBob.speed) * CONFIG.motion.characterBob.ampPx;
-      character.position.set(base.character.x, y);
-      character.rotation = Math.sin(t * CONFIG.motion.characterBob.rotSpeed) * CONFIG.motion.characterBob.rotAmpRad;
-      character.scale.set(base.character.s);
-    }
-
-    // CTA motion + glow
-    {
-      const y = base.cta.y + Math.sin(t * CONFIG.motion.ctaBob.speed) * CONFIG.motion.ctaBob.ampPx;
-      const s = 1 + Math.sin(t * CONFIG.motion.ctaBob.scaleSpeed) * CONFIG.motion.ctaBob.scaleAmp;
-      cta.position.set(base.cta.x, y);
-      cta.scale.set(s);
-
-      const g = pulse01(t, CONFIG.motion.glow.speed);
-      glow.alpha = lerp(CONFIG.motion.glow.alphaMin, CONFIG.motion.glow.alphaMax, g) * 1.05;
-      const gs = 1 + (g - 0.5) * 2 * CONFIG.motion.glow.scaleAmp;
-      glow.scale.set(base.glow.s * gs);
+      car.sprite.position.set(x, y);
+      car.sprite.scale.set(scale);
     }
   });
 }
 
-bootstrap().catch((e) => {
+bootstrap().catch((error) => {
   // eslint-disable-next-line no-console
-  console.error(e);
+  console.error(error);
 });

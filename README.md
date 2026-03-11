@@ -1,6 +1,6 @@
 # Шаблон Moloco Playable (Русская версия)
 
-[English version](./README.en.md)
+[English version](./README.en.md) | Детальнее на [канале Traffic Arts](https://t.me/trafficarts)
 
 Этот репозиторий подготовлен как шаблон для однофайловых playable ads под Moloco на Vite, TypeScript и PixiJS.
 
@@ -54,7 +54,7 @@ dist/playable.html
 
 ## Полный пайплайн сборки
 `npm run build` делает следующее:
-1. генерирует `src/embeddedAssets.ts` из `assets/*.webp`
+1. генерирует `src/embeddedAssets.ts` из `assets/*.webp` и `assets/font.ttf`
 2. собирает минифицированный Pixi app bundle через Vite
 3. собирает модуль с читаемыми данными
 4. превращает конфиг и ассеты в читаемый inline script
@@ -66,6 +66,8 @@ dist/playable.html
 - `src/config.ts`: исходная структура конфига и сборка runtime-конфига
 - `src/playableData.ts`: источник данных для читаемого блока в артефакте
 - `src/pixi-runtime.ts`: минимальная поверхность Pixi, используемая проектом
+- `src/layout.ts`: геометрия сцены и responsive-размещение основных зон
+- `src/textures.ts`: процедурные текстуры для UI и фоновых паттернов
 - `scripts/build-readable-data.mjs`: генерация читаемого JS для итогового HTML
 - `scripts/inline.mjs`: инлайн читаемого блока и минифицированного bundle
 - `scripts/validate.mjs`: проверка контракта артефакта
@@ -95,6 +97,13 @@ dist/playable.html
 - `src/main.ts`
 - `assets/`
 
+Практики для текущей версии шаблона:
+- пользовательские тексты держите в `src/config.ts`, а не захардкоженными в `src/main.ts`
+- базовые/min/max размеры шрифтов тоже держите в `src/config.ts`
+- в `src/main.ts` допускается дополнительный fit-to-bounds для текста на узких и широких экранах
+- `src/embeddedAssets.ts` генерируется и для шрифта тоже, потому что runtime грузит `font.ttf` через `FontFace`
+- если texture должен повторяться по сцене, тайлите его по логическим блокам вместо растягивания одного большого sprite
+
 При добавлении Pixi-фич:
 - импортируйте только нужные сущности через `src/pixi-runtime.ts`
 - добавляйте там только необходимые Pixi init-модули
@@ -107,10 +116,11 @@ dist/playable.html
 - пересоберите проект и проверьте размер
 
 ## Ассеты
-Исходные изображения лежат здесь:
-- `assets/logo.webp`
-- `assets/character.webp`
-- `assets/button.webp`
+Исходные ассеты лежат в `assets/`.
+
+Обычно сюда кладут:
+- растровые изображения сцены в `.webp`
+- кастомный шрифт в `font.ttf`, если он нужен проекту
 
 После замены нужно заново встроить ассеты:
 ```bash
@@ -130,3 +140,4 @@ npm run encode:assets
 - Меняйте сцену и layout, но не ломайте контракт выходного артефакта.
 - Если трогаете сборку, сохраняйте разделение: читаемый data block плюс минифицированный runtime bundle.
 - Если трогаете Pixi-импорты, проверяйте и `npm run dev`, и `npm run build`, потому что несовместимые классы Pixi часто ломают загрузку текстур.
+- Если трогаете тексты, сначала ищите их в `src/config.ts`: readable config в итоговом HTML должен оставаться точкой для post-build правок.

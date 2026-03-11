@@ -17,11 +17,9 @@ const moduleUrl = `${pathToFileURL(inputPath).href}?t=${Date.now()}`;
 const {
   PLAYABLE_CONFIG_BASE,
   PLAYABLE_EMBEDDED_ASSETS,
-  PLAYABLE_SPRITE_ASSET_KEYS
+  PLAYABLE_ASSET_KEYS
 } = await import(moduleUrl);
 
-// `raw()` marks expressions that should stay as JS references in the readable
-// output instead of becoming quoted strings during serialization.
 function raw(value) {
   return { __raw: value };
 }
@@ -67,11 +65,9 @@ function serialize(value, depth = 0) {
 
 const readableConfig = {
   ...PLAYABLE_CONFIG_BASE,
-  sprites: Object.fromEntries(
-    Object.entries(PLAYABLE_SPRITE_ASSET_KEYS).map(([key, assetKey]) => [
+  assets: Object.fromEntries(
+    Object.entries(PLAYABLE_ASSET_KEYS).map(([key, assetKey]) => [
       key,
-      // Keep asset references readable and avoid duplicating large data URIs
-      // inside both config and embedded-assets globals.
       raw(`window.__PLAYABLE_EMBEDDED_ASSETS__.${assetKey}`)
     ])
   )

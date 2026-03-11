@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "baseUrl": ".",
     "target": "ES2020",
     "useDefineForClassFields": true,
     "module": "ESNext",
@@ -7,7 +8,10 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vitest/globals"],
+    "types": ["vite/client", "vitest/globals"],
+    "paths": {
+      "@runtime-config": ["./src/runtimeConfig.ts"]
+    },
     "lib": ["ES2020", "DOM", "DOM.Iterable"]
   },
   "include": ["src", "tests"]
